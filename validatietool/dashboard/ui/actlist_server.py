@@ -204,6 +204,7 @@ def main(argv=None):
     parser.add_argument('--ververs',action='store_true',help='Nieuwe registersnapshot maken vóór starten.')
     parser.add_argument('--alleen-verversen',action='store_true',help='Snapshot maken en stoppen.')
     parser.add_argument('--poort',type=int,default=8780)
+    parser.add_argument('--host',default='127.0.0.1',help='Luisteradres; 0.0.0.0 alleen in een container of achter een proxy.')
     parser.add_argument('--geen-browser',action='store_true')
     parser.add_argument('--env')
     parser.add_argument('--cache-map')
@@ -225,7 +226,7 @@ def main(argv=None):
         ActListHandler.detail=DetailRepository(store,DetailTextProvider(settings,store.path.parent/'texts'),eu_catalog)
         ActListHandler.charts=ChartRepository(store,ActListHandler.overview,ActListHandler.detail)
         ActListHandler.eu_provider=staticmethod(DashboardData(settings).eu_text)
-        server=ThreadingHTTPServer(('127.0.0.1',args.poort),ActListHandler)
+        server=ThreadingHTTPServer((args.host,args.poort),ActListHandler)
         url=f'http://localhost:{server.server_port}/'
         print('AB-dashboard:',url,'· alleen-lezen · snapshot',store.manifest['source']['snapshot_utc'],flush=True)
         if not args.geen_browser:threading.Timer(.5,lambda:webbrowser.open(url)).start()

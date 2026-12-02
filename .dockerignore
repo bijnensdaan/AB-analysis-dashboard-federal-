@@ -1,0 +1,10 @@
+.git
+.venv
+venv
+.env
+.env.*
+validatietool/data
+tmp
+fase4
+**/__pycache__
+*.log

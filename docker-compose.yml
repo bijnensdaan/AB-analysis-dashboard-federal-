@@ -1,0 +1,19 @@
+services:
+  dashboard:
+    build: .
+    image: ab-dashboard-federal
+    container_name: ab-dashboard-federal
+    restart: unless-stopped
+    # Database settings (AB_DB_HOST, AB_DB_USER, AB_DB_PASSWORD, ...).
+    env_file: .env
+    environment:
+      REFRESH_ON_START: ${REFRESH_ON_START:-auto}
+    ports:
+      # The dashboard has no login. By default it is only reachable from the
+      # server itself; set DASHBOARD_BIND=0.0.0.0 to open it to the network.
+      - "${DASHBOARD_BIND:-127.0.0.1}:${DASHBOARD_PORT:-8780}:8780"
+    volumes:
+      - dashboard-data:/app/validatietool/data
+
+volumes:
+  dashboard-data:
