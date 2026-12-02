@@ -38,7 +38,7 @@ def render(snapshot, cached):
     for row in snapshot['scope_of_ab_acts']:
         label = labels.get(row['scope'], 'Overige opgeslagen scope: ' + str(row['scope']))
         lines.append(f"Scope {label}: {count(row['acts'])} ({row['share_of_ab_acts']:.2%} van alle AB-acts)")
-    lines.append('Scopepercentages beschrijven de opgeslagen scope binnen de registerselectie, inclusief onbekend; geen corpusraming.')
+    lines.append('Doelgroeppercentages beschrijven de opgeslagen doelgroep binnen de registerselectie, inclusief onbekend; geen corpusraming.')
     cohort = snapshot['classifier_cohort']
     share = cohort['detected_ab_share_of_corpus']
     lines.append('Gedetecteerde AB-acts / corpusacts: ' + (f'{share:.2%}' if share is not None else 'niet beschikbaar'))

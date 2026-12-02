@@ -15,6 +15,7 @@ from ..data.cache import CacheError
 from ..data.config import Settings,ConfigurationError
 from ..data.connection import DataSourceError
 from ..logic.act_filters import ActFilters
+from ..logic.scope import DEPLOYMENT_SCOPE
 from ..logic.metrics import VerificationError
 from ..data.detail import DetailRepository
 from ..data.detail_snapshot import enrich_details
@@ -120,7 +121,7 @@ class ActListHandler(SimpleHTTPRequestHandler):
             if request.path=='/api/meta':
                 payload=self.store.meta();payload['overview_available']=self.overview is not None
                 payload['charts_available']=self.charts is not None and bool(self.store.analysis_projection)
-                payload['charts']=[{'id':key,'title':value[0],'kind':value[1],'unit':value[2],'group':value[3],**chart_options(key)} for key,value in CHARTS.items()]
+                payload['charts']=[{'id':key,'title':value[0],'kind':value[1],'unit':value[2],'group':value[3],**chart_options(key)} for key,value in CHARTS.items() if self.charts is None or self.charts.visible(key)]
                 return self.send(payload)
             chart_match=re.fullmatch(r'/api/chart/([a-z_]+)(?:/(export\.csv|export\.png|evidence))?',request.path)
             if chart_match:
@@ -213,7 +214,7 @@ def main(argv=None):
         root={'root':Path(args.cache_map)} if args.cache_map else {}
         if args.ververs or args.alleen_verversen:
             path,manifest=build_snapshot(settings,enrich=enrich_details,**root)
-            store=ActListStore(path,manifest)
+            store=ActListStore(path,manifest,scope=DEPLOYMENT_SCOPE)
         else:store=ActListStore.load(settings,**root)
         if args.alleen_verversen:
             print('Actlijstsnapshot gecontroleerd:',store.manifest['snapshot_id']);return 0

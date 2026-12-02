@@ -183,3 +183,60 @@ class HttpTests(unittest.TestCase):
 
 
 if __name__=='__main__':unittest.main()
+
+
+class ScopeTests(unittest.TestCase):
+    """De vaste deploymentscope gaat vóór alle filters en is niet via parameters te verlaten."""
+    def setUp(self):
+        from dashboard.logic.scope import Scope
+        self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
+        _,full=fixture(self.temp.name)
+        self.store=ActListStore(full.path,full.manifest,scope=Scope('federaal',True))
+        self.other=ActListStore(full.path,full.manifest,scope=Scope('gewest',True))
+
+    def ids(self,store,**kwargs):
+        return {row['act_id'] for row in store.list(ActFilters(**kwargs))['items']}
+
+    def test_only_latest_ab_acts_of_level(self):
+        # Act 1 had AB in run 1, maar het laatste verdict is geen AB.
+        self.assertEqual(self.ids(self.store),{3})
+        self.assertEqual(self.ids(self.store,verdict='no'),set())
+        self.assertEqual(self.ids(self.store,run_id=1),set())
+        self.assertEqual(self.ids(self.other),set())
+
+    def test_control_options_and_details_follow_scope(self):
+        control=self.store.meta()['control']
+        self.assertEqual((control['acts'],control['duties'],control['duties_ab']),(1,2,2))
+        self.assertEqual(control['register_total'],{'acts':5})
+        self.assertEqual(self.store.meta()['scope']['level'],'federaal')
+        self.assertEqual(self.store.options['io_id'],['IO-a','IO-b','IO-loose'])
+        self.assertTrue(self.store.in_scope(3))
+        self.assertFalse(self.store.in_scope(1))
+
+    def test_overview_counts_follow_scope(self):
+        from dashboard.data.overview import OverviewRepository
+        register=OverviewRepository(self.store).get()['register']
+        self.assertEqual((register['acts'],register['acts_ab'],register['acts_no_ab']),(1,1,0))
+
+    def test_scope_funnel_without_corpus(self):
+        from dashboard.data.overview import OverviewRepository
+        funnel=OverviewRepository(self.store).get()['scope_funnel']
+        self.assertFalse(funnel['corpus_available'])
+        self.assertEqual((funnel['scope_acts'],funnel['duties'],funnel['ab_duties']),(1,2,2))
+        self.assertEqual(funnel['register'],{'acts':4,'read_success':3,'level_acts':4})
+        self.assertIsNone(OverviewRepository(ActListStore(self.store.path,self.store.manifest)).get()['scope_funnel'])
+
+
+class HiddenChartTests(unittest.TestCase):
+    def test_hidden_charts_are_refused(self):
+        from dashboard.logic.scope import Scope
+        from dashboard.data.charts import ChartRepository
+        temp=tempfile.TemporaryDirectory();self.addCleanup(temp.cleanup)
+        _,full=fixture(temp.name)
+        store=ActListStore(full.path,full.manifest,scope=Scope('federaal',True,hidden_charts=frozenset({'org'})))
+        charts=ChartRepository(store,None)
+        self.assertFalse(charts.visible('org'));self.assertTrue(charts.visible('io'))
+        with self.assertRaises(ValueError):charts.get('org')
+        with self.assertRaises(ValueError):charts.evidence('org','0'*32)
+        with self.assertRaises(ValueError):store.list(ActFilters(chart_id='org',point_id='0'*32))
+        self.assertTrue(ChartRepository(full,None).visible('org'))

@@ -17,13 +17,16 @@ class DetailRepository:
             with store.connect() as db:
                 for kind,key in [('io_type','io_id'),('cost_category','code'),('admin_action','aa_id')]:
                     self.lookups[kind]={r[key]:r for r in (json.loads(row[0]) for row in db.execute('SELECT data FROM detail_records WHERE kind=?',(kind,)))}
-                self.acts_by_numac={r['numac']:r['act_id'] for r in db.execute('SELECT act_id,numac FROM acts')}
+                # Doorlinken alleen naar acts binnen de vaste scope; andere detailpagina's bestaan niet.
+                pred,params=store.scope.sql('a') if getattr(store,'scope',None) else ('1=1',[])
+                self.acts_by_numac={r['numac']:r['act_id'] for r in db.execute('SELECT act_id,numac FROM acts a WHERE '+pred,params)}
 
     @lru_cache(maxsize=64)
     def get(self,act_id,run_id=None):
         if type(act_id) is not int or act_id<1 or (run_id is not None and (type(run_id) is not int or run_id<1)):
             raise ValueError('Ongeldige act of run.')
         if not self.ready:raise CacheError('Deze snapshot bevat nog geen actdetails. Start het dashboard met --ververs.')
+        if hasattr(self.store,'in_scope') and not self.store.in_scope(act_id):return None
         with self.store.connect() as db:
             rows=db.execute("SELECT kind,data FROM detail_records WHERE act_id=? AND kind IN ('act','verdict','reading','duty','claim','review','text_metadata')",(act_id,)).fetchall()
             grouped={}
@@ -99,6 +102,8 @@ class DetailRepository:
                 'amended_acts':amended_links(readings,self.acts_by_numac),
                 'orgaan':authority['orgaan'],'beleidsdomein':authority['beleidsdomein'],'authority_mapping':authority,
                 'snapshot_id':self.store.manifest['snapshot_id'],'source':self.store.manifest['source'],
+                # Presentatieversie: compacte detailpagina met alleen de AB-onderbouwing.
+                'compact':bool(getattr(self.store,'scope',None)),
                 'full_text_loaded':False}
 
     def text(self,act_id,run_id=None,variant='raw'):

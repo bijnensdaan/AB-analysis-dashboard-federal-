@@ -29,8 +29,12 @@ def chart_options(chart):
 class ChartRepository:
     def __init__(self,store,overview,detail=None):self.store=store;self.overview=overview;self.detail=detail
 
+    def visible(self,chart):
+        scope=getattr(self.store,'scope',None)
+        return scope is None or scope.chart_visible(chart)
+
     def get(self,chart,filters=None,top=None):
-        if chart not in CHARTS:raise ValueError('Onbekende grafiek.')
+        if chart not in CHARTS or not self.visible(chart):raise ValueError('Onbekende grafiek.')
         if top is None:top=chart_options(chart)['default_top']
         if type(top) is not int or not 0<=top<=50:raise ValueError('Top-N moet tussen 1 en 50 liggen; 0 betekent alle categorieën.')
         if not self.store.analysis_projection:raise CacheError('Grafiekcache ontbreekt. Voer bouw_grafiekcache.py uit en herstart het dashboard.')
@@ -44,7 +48,7 @@ class ChartRepository:
 
     @lru_cache(maxsize=96)
     def _cached(self,chart,filters,top):
-        title,kind,unit,group=CHARTS[chart];cte,params=selection_sql(filters,bool(self.store.authority_mapping),True)
+        title,kind,unit,group=CHARTS[chart];cte,params=selection_sql(filters,bool(self.store.authority_mapping),True,self.store.scope)
         coverage=None
         with self.store.connect() as db:
             rows=[dict(r) for r in db.execute(cte+QUERY,params+[chart])]
@@ -130,7 +134,7 @@ class ChartRepository:
                     for year in years:
                         for scope in series:
                             if (year,scope) not in known:rows.append({'point_id':point_id(chart,year,scope),'x':year,'y':scope,'label':year+' → '+scope,'value':0,'register_acts':0,'duties':0,'drillable':False})
-                notes.append('Opgeslagen actscope van AB-acts; onbekend blijft een afzonderlijke reeks. Geen herberekening uit lezersclaims.')
+                notes.append('Opgeslagen doelgroep van AB-acts; onbekend blijft een afzonderlijke reeks. Geen herberekening uit lezersclaims.')
             if chart=='eu_instruments':notes.append('Letterlijke source_ref bij claims met EU-source_kind; geen instrument uit de titel geraden.')
             if chart in ('data_items','admin_actions'):notes.append('Alleen expliciet opgeslagen items/handelingen; lege lijsten zijn niet aangevuld. Het aantal bepalingen is geen aantal uitgevoerde handelingen of gemeten kosten.')
             examples=[dict(r) for r in db.execute(cte+EXAMPLES,params)] if chart in ('flow','flow_ab','actors') else []
@@ -152,7 +156,7 @@ class ChartRepository:
         display={'shown':shown,'total':total_categories,'unit':category_unit,'limited':truncated,
                  'points_shown':len(rows),'points_total':total_points,'description':description}
         if kind in ('bar','flow','heatmap'):notes.append(description)
-        names={'year_from':'Vanaf','year_to':'Tot','run_id':'Run','orgaan':'Orgaan','beleidsdomein':'Beleidsrubriek','q':'Zoekterm','verdict':'Verdict','level':'Niveau','entity':'Entiteit','lang':'Taal','act_form':'Instrument','io_id':'IO','duty_status':'Status'}
+        names={'year_from':'Vanaf','year_to':'Tot','run_id':'Run','orgaan':'Orgaan','beleidsdomein':'Beleidsrubriek','q':'Zoekterm','verdict':'Verdict','level':'Niveau','entity':'Entiteit','lang':'Taal','act_form':'Instrument','io_id':'IO','duty_status':'Status','scope':'Doelgroep'}
         selection=self.store.chart_point(filters)
         description=[names.get(k,k)+': '+str(v)[:70] for k,v in filters.as_dict().items() if v not in (None,'') and k not in {'page','size','sort','direction','q_in','chart_id','point_id'}]
         if selection:description.append('Grafiekselectie: '+selection['label'][:150])
@@ -164,6 +168,7 @@ class ChartRepository:
                 'full_act_text_loaded':False}
 
     def evidence(self,chart,point,filters=None,limit=30):
+        if chart not in CHARTS or not self.visible(chart):raise ValueError('Onbekende grafiek.')
         f=filters or ActFilters();selected=replace(with_point(f,chart,point),page=1,size=limit)
         acts=self.store.list(selected)
         policy_proofs=[]
@@ -177,7 +182,7 @@ class ChartRepository:
                         'label':mapping['beleidsdomein'] if chart=='domain' else mapping['orgaan'],
                         'method':mapping['domain_method'] if chart=='domain' else 'expliciete_diensthoofding',
                         'evidence':proof})
-        cte,params=selection_sql(selected,bool(self.store.authority_mapping),True)
+        cte,params=selection_sql(selected,bool(self.store.authority_mapping),True,self.store.scope)
         with self.store.connect() as db:
             rows=db.execute(cte+''' SELECT DISTINCT m.duty_id,m.obligation_id,m.act_id,m.run_id FROM visible v
                 JOIN analysisdb.membership m ON m.act_id=v.act_id AND m.run_id=v.run_id

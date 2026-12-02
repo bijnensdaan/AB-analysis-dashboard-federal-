@@ -2,7 +2,7 @@
 (()=>{
 const root=()=>document.getElementById('act-detail');
 let current=null,key=null,request=null,loadSerial=0,textSerial=0,listScroll=null;
-const fieldNames={quote:trUI('Citaat'),provision:trUI('Artikel'),duty_bearer:trUI('Drager'),duty_bearer_kind:trUI('Soort drager'),recipient:trUI('Ontvanger'),recipient_kind:trUI('Soort ontvanger'),action:trUI('Handeling'),io_id:'IO-type',cost_category:trUI('Kostencategorie'),data_items:trUI('Datavelden'),admin_actions:trUI('Administratieve handelingen'),trigger:'Trigger',frequency:trUI('Frequentie'),keep_available:trUI('Beschikbaar houden'),is_new_here:trUI('Nieuw in deze act'),counts_as_ab:trUI('Meetellen volgens regelengine'),ab_scope:'Scope',duty_origin:trUI('Oorsprong'),source_kind:trUI('Bronsoort'),source_ref:trUI('Bronverwijzing'),io_reason:trUI('IO-motivering'),ab_reason:trUI('AB-motivering'),rule_reason:trUI('Regelreden')};
+const fieldNames={quote:trUI('Citaat'),provision:trUI('Artikel'),duty_bearer:trUI('Drager'),duty_bearer_kind:trUI('Soort drager'),recipient:trUI('Ontvanger'),recipient_kind:trUI('Soort ontvanger'),action:trUI('Handeling'),io_id:'IO-type',cost_category:trUI('Kostencategorie'),data_items:trUI('Datavelden'),admin_actions:trUI('Administratieve handelingen'),trigger:'Trigger',frequency:trUI('Frequentie'),keep_available:trUI('Beschikbaar houden'),is_new_here:trUI('Nieuw in deze act'),counts_as_ab:trUI('Meetellen volgens regelengine'),ab_scope:trUI('Doelgroep'),duty_origin:trUI('Oorsprong'),source_kind:trUI('Bronsoort'),source_ref:trUI('Bronverwijzing'),io_reason:trUI('IO-motivering'),ab_reason:trUI('AB-motivering'),rule_reason:trUI('Regelreden')};
 const text=value=>value==null||value===''?trUI('Niet opgeslagen'):typeof value==='boolean'?(value?trUI('Ja'):trUI('Nee')):typeof value==='object'?JSON.stringify(value,null,2):String(value);
 const pretty=value=>esc(text(value));
 const raw=(value,title=trUI('Oorspronkelijke velden'))=>htmlUI`<details class="raw-fields"><summary>${esc(title)}</summary><pre>${esc(JSON.stringify(value,null,2))}</pre></details>`;
@@ -49,11 +49,41 @@ function obligation(claims,{id,provision,quote,positive,index=0,duty=null,loose=
  <details class="supporting-evidence"><summary>Bronbeoordelingen en overige kenmerken</summary><p class="muted">${esc(label)}. De uitleg hierboven is overgenomen uit de opgeslagen beoordelingen; er is geen nieuw oordeel berekend.</p>${duty?pairs([[trUI('Register-ID'),duty.duty_id],['Status',duty.status],[trUI('Reviewreden'),duty.review_reason],[trUI('Oorsprong'),duty.duty_origin],[trUI('Opgeslagen claims / AB-claims'),htmlUI`${duty.n_claims??trUI('onbekend')} / ${duty.n_ab_claims??trUI('onbekend')}`],[trUI('Gekoppelde claims / AB-claims'),htmlUI`${duty.actual_claims} / ${duty.actual_ab_claims}`],[trUI('Lezersverschillen'),duty.differences.map(k=>fieldNames[k]??k).join(', ')||trUI('Geen veldverschillen opgeslagen')]]):''}<div class="reader-grid">${claims.map(c=>claim(c,id)).join('')||trUI('<p>Geen gekoppelde bronbeoordelingen. Daarom is geen inhoudelijke motivering beschikbaar.</p>')}</div>${duty?.reviews.length?htmlUI`<h4>Gekoppelde judge-beslissingen</h4>${duty.reviews.map(review).join('')}`:''}</details>
  </div></details>`;
 }
-function abEvidence(d){
+// Compacte weergave: één motivering per stap, bij voorkeur van een lezer die de bepaling als AB telde.
+function bestReason(claims,field){
+ const usable=claims.filter(c=>present(c[field]));
+ const chosen=usable.find(c=>c.counts_as_ab===true)??usable[0];
+ return chosen?htmlUI`<p class="reason-text">${esc(text(chosen[field]))}</p>`:trUI('<p class="missing-reason">Geen inhoudelijke motivering opgeslagen.</p>');
+}
+function compactObligation(claims,{id,provision,quote,index=0}){
+ const io=distinct(claims,'io_id'),name=[...new Set(claims.map(c=>c.io_type?.name_short).filter(present))].join(' / ');
+ return htmlUI`<details class="obligation-card" id="${id}"${index===0?' open':''}><summary><span><strong>${esc(provision||trUI('Artikel niet opgeslagen'))}</strong><small>${esc(io||trUI('IO-type niet opgeslagen'))}${name?' · '+esc(name):''}</small></span><span class="obligation-result">${verdictBadge(true)}</span></summary><div class="obligation-body">
+ <h3>Wat wordt gevraagd?</h3>${pairs([[trUI('Wie?'),distinct(claims,'duty_bearer')],[trUI('Handeling'),distinct(claims,'action')],[trUI('Aan wie?'),distinct(claims,'recipient')]])}
+ <blockquote class="canonical">${pretty(quote)}</blockquote>
+ <div class="reasoning-step"><h3><span>1</span> Waarom een informatieverplichting (IO)?</h3>${bestReason(claims,'io_reason')}</div>
+ <div class="reasoning-step"><h3><span>2</span> Waarom telt dit mee als AB?</h3>${bestReason(claims,'ab_reason')}</div>
+ </div></details>`;
+}
+function compactRender(d){
+ const url=safeUrl(d.act.url),exportBase=htmlUI`/api/act/${d.act.act_id}/export.`;
+ const positive=d.duties.filter(item=>item.n_ab_claims>0);
+ const cards=positive.map((item,index)=>compactObligation(item.claims,{id:htmlUI`duty-${item.duty_id}`,provision:item.provision,quote:item.canonical_quote,index}));
+ const evidence=abEvidence(d,false);
+ root().innerHTML=htmlUI`<div class="detail-top"><a href="${esc(window.ABList.returnUrl())}" data-back>← ${esc(window.ABList.returnLabel())}</a><div class="detail-actions"><a class="export-link" href="${UI.url(`${exportBase}md?run_id=${d.run_id}`)}">Markdown ↓</a><a class="export-link" href="${UI.url(`${exportBase}pdf?run_id=${d.run_id}`)}">PDF ↓</a></div></div>
+ <header class="act-identity"><p class="eyebrow">ACT · NUMAC ${esc(d.act.numac)}</p><h1 class="act-title">${esc(d.act.title??trUI('Titel ontbreekt'))}</h1><p class="act-facts">${esc(d.act.act_form??d.act.doc_type??trUI('Type onbekend'))} · Ondertekend ${esc(date(d.act.act_date))} · Gepubliceerd ${esc(date(d.act.pub_date))}${url?htmlUI` · <a href="${esc(url)}" target="_blank" rel="noopener noreferrer">Lees de publicatie ↗</a>`:''}</p></header>
+ <section class="verdict-overview" id="verdict-block"><div class="detail-row"><h2>Waarom AB?</h2>${verdictBadge(d.verdict.ab)}</div><p>Bepalingen met een administratieve last in deze act: ${number(positive.length)}.</p>${evidence}</section>
+ <section id="duties-block" class="obligations-section"><h2>Bepalingen met administratieve lasten</h2>${cards.length?htmlUI`<p class="muted">Open een bepaling voor de motivering.</p>${cards.join('')}`:trUI('<p class="detail-empty">Geen bepalingen met administratieve lasten opgeslagen.</p>')}</section>
+ <details class="detail-panel" id="full-text"><summary>Volledige acttekst en gemarkeerde citaten</summary><div class="text-toolbar"><label>Tekstversie <select id="text-variant"><option value="raw">Ruwe opgeslagen tekst</option><option value="llm">Opgeschoonde leestekst</option></select></label><span id="text-status"></span></div><div id="text-legend"></div><div id="marker-links"></div><div id="text-content" class="full-act-text"></div></details>`;
+ document.getElementById('full-text').addEventListener('toggle',event=>{if(event.target.open&&!event.target.dataset.loaded){event.target.dataset.loaded='yes';loadText();}});
+ document.getElementById('text-variant').addEventListener('change',loadText);
+ document.title=htmlUI`${d.act.numac} · AB-dashboard`;
+}
+function abEvidence(d,more=true){
  if(d.verdict.ab!==true)return '';
  const positiveDuties=d.duties.filter(item=>item.n_ab_claims>0),positiveIds=new Set(positiveDuties.map(item=>item.duty_id));
  const candidates=positiveDuties.map(item=>({quote:item.canonical_quote||item.claims.find(c=>c.counts_as_ab===true&&present(c.quote))?.quote,provision:item.provision,target:htmlUI`duty-${item.duty_id}`,source:trUI('Registerbepaling')}));
  for(const c of d.claims){
+  if(!more)break;
   if(c.counts_as_ab!==true||(c.linked_duty_ids??[]).some(id=>positiveIds.has(id)))continue;
   const duty=d.duties.find(item=>item.claims.some(claim=>claim.obligation_id===c.obligation_id));
   const loose=d.loose_claims.find(item=>item.obligation_id===c.obligation_id);
@@ -65,8 +95,8 @@ function abEvidence(d){
   if(seen.has(key))return false;seen.add(key);return true;
  });
  if(!items.length)return trUI('<p class="missing-reason">Bij dit AB-verdict is geen broncitaat gekoppeld aan een als AB getelde bepaling of positieve lezersbeoordeling. Er is daarom geen concrete tekst om hier als onderbouwing te tonen.</p>');
- const excerpt=item=>htmlUI`<figure class="verdict-excerpt"><blockquote>${pretty(item.quote)}</blockquote><figcaption><a href="#${item.target}" data-jump="${item.target}">${esc(item.provision||'Bekijk de verplichting')} · Bekijk de IO- en AB-motivering →</a><small>${esc(item.source)}</small></figcaption></figure>`;
- return htmlUI`<div class="verdict-evidence"><h3>Tekst waarop de AB-beoordeling steunt</h3>${items.slice(0,3).map(excerpt).join('')}${items.length>3?htmlUI`<details class="alternative-reason"><summary>Meer broncitaten (${items.length-3})</summary>${items.slice(3).map(excerpt).join('')}</details>`:''}</div>`;
+ const excerpt=item=>more?htmlUI`<figure class="verdict-excerpt"><blockquote>${pretty(item.quote)}</blockquote><figcaption><a href="#${item.target}" data-jump="${item.target}">${esc(item.provision||'Bekijk de verplichting')} · Bekijk de IO- en AB-motivering →</a><small>${esc(item.source)}</small></figcaption></figure>`:htmlUI`<figure class="verdict-excerpt"><blockquote>${pretty(item.quote)}</blockquote><figcaption><a href="#${item.target}" data-jump="${item.target}">${esc(item.provision||trUI('Bepaling'))} · Bekijk de motivering →</a></figcaption></figure>`;
+ return htmlUI`<div class="verdict-evidence"><h3>Tekst waarop de AB-beoordeling steunt</h3>${items.slice(0,3).map(excerpt).join('')}${more&&items.length>3?htmlUI`<details class="alternative-reason"><summary>Meer broncitaten (${items.length-3})</summary>${items.slice(3).map(excerpt).join('')}</details>`:''}</div>`;
 }
 function processing(d){
  const roles={primary:'Hoofdlezer',secondary:'Tweede lezer',judge:'Controle'};
@@ -74,11 +104,12 @@ function processing(d){
  const scope={business:trUI('Onderneming'),citizen:trUI('Burger'),both:trUI('Onderneming en burger')};
  return htmlUI`<section class="processing-block" aria-labelledby="processing-title"><div class="processing-heading"><h3 id="processing-title">Geselecteerde verwerking</h3><label for="detail-run">Run <select id="detail-run">${d.available_runs.map(r=>htmlUI`<option value="${r}"${r===d.run_id?' selected':''}>Run ${r}</option>`).join('')}</select></label></div>
  <div class="processing-grid"><div class="processing-meta"><h4>Gegevensversie</h4>${pairs([[trUI('Registermoment'),new Date(d.source.snapshot_utc).toLocaleString(UI.locale,{timeZone:'Europe/Brussels'})+' (Europe/Brussels)'],['Engine',d.run.engine_version]])}</div><div><h4>Gebruikte modellen</h4><ul class="processing-models">${models||trUI('<li>Geen modellen opgeslagen.</li>')}</ul></div></div>
- <div class="processing-result"><div><span class="processing-label">Actverdict</span>${verdictBadge(d.verdict.ab)}</div><div><span class="processing-label">AB-bepalingen in het register</span><strong>${number(d.explanation.ab_duties)}</strong></div><div><span class="processing-label">Review vereist</span><strong>${yesNo(d.verdict.needs_review)}</strong></div>${present(d.verdict.ab_scope)?htmlUI`<div><span class="processing-label">Scope</span><strong>${esc(scope[d.verdict.ab_scope]??d.verdict.ab_scope)}</strong></div>`:''}</div>
+ <div class="processing-result"><div><span class="processing-label">Actverdict</span>${verdictBadge(d.verdict.ab)}</div><div><span class="processing-label">AB-bepalingen in het register</span><strong>${number(d.explanation.ab_duties)}</strong></div><div><span class="processing-label">Review vereist</span><strong>${yesNo(d.verdict.needs_review)}</strong></div>${present(d.verdict.ab_scope)?htmlUI`<div><span class="processing-label">Doelgroep</span><strong>${esc(scope[d.verdict.ab_scope]??d.verdict.ab_scope)}</strong></div>`:''}</div>
  ${present(d.verdict.review_reason)?htmlUI`<p class="processing-review"><strong>Reviewreden</strong> ${pretty(d.verdict.review_reason)}</p>`:''}
- <details class="processing-source"><summary>Oorspronkelijke verdictvelden</summary>${pairs([[trUI('Oorspronkelijke reden'),d.verdict.reason],[trUI('Verdictteller'),d.verdict.n_ab_obligations],[trUI('Registertelling'),d.explanation.ab_duties],[trUI('Actscope'),d.verdict.ab_scope],[trUI('Review vereist'),d.verdict.needs_review],[trUI('Reviewreden'),d.verdict.review_reason]])}</details>${d.explanation.notes.map(note=>htmlUI`<p class="detail-notice">${esc(note)}</p>`).join('')}</section>`;
+ <details class="processing-source"><summary>Oorspronkelijke verdictvelden</summary>${pairs([[trUI('Oorspronkelijke reden'),d.verdict.reason],[trUI('Verdictteller'),d.verdict.n_ab_obligations],[trUI('Registertelling'),d.explanation.ab_duties],[trUI('Doelgroep van de act'),d.verdict.ab_scope],[trUI('Review vereist'),d.verdict.needs_review],[trUI('Reviewreden'),d.verdict.review_reason]])}</details>${d.explanation.notes.map(note=>htmlUI`<p class="detail-notice">${esc(note)}</p>`).join('')}</section>`;
 }
 function render(d){
+ if(d.compact)return compactRender(d);
  const ab=d.verdict.ab,url=safeUrl(d.act.url),exportBase=htmlUI`/api/act/${d.act.act_id}/export.`;
  const ordered=[...d.duties].sort((a,b)=>Number(b.n_ab_claims>0)-Number(a.n_ab_claims>0));
  const cards=ordered.map((item,index)=>obligation(item.claims,{id:htmlUI`duty-${item.duty_id}`,provision:item.provision,quote:item.canonical_quote,positive:item.n_ab_claims==null?null:item.n_ab_claims>0,index,duty:item}));

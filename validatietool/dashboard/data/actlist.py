@@ -12,6 +12,7 @@ from ..logic.act_filters import ActFilters,CLAIM_FIELDS,norm,search_terms
 from .actlist_snapshot import load_snapshot
 from .authority_mapping import load_mapping
 from .analysis_projection import load_projection
+from ..logic.scope import DEPLOYMENT_SCOPE
 
 CLAIM_COLUMNS={key:('ab_scope' if key=='scope' else key) for key in CLAIM_FIELDS}
 SORT_COLUMNS={'numac':'numac_search','title':'title_search','pub_date':'pub_date','act_form':'act_form',
@@ -30,9 +31,14 @@ def words_sql(column,terms,params):
     return ' AND '.join('instr('+column+',?)>0' for _ in terms) or '1=1'
 
 
-def selection_sql(filters,mapped=False,analysis=False):
-    """CTE's bewaren unieke acts/duties; nooit obligation-rijen als bepalingen tellen."""
+def selection_sql(filters,mapped=False,analysis=False,scope=None):
+    """CTE's bewaren unieke acts/duties; nooit obligation-rijen als bepalingen tellen.
+
+    Een vaste scope gaat vóór alle gebruikersfilters en is niet uitschakelbaar via de API.
+    """
     params=[];core=['coalesce(r.readings,0)>0']
+    if scope is not None:
+        pred,values=scope.sql('a');core.append(pred);params.extend(values)
     if filters.run_id is None:
         chosen='JOIN latest l ON l.act_id=v.act_id AND l.run_id=v.run_id'
     else:
@@ -124,18 +130,28 @@ def selection_sql(filters,mapped=False,analysis=False):
 
 
 class ActListStore:
-    def __init__(self,path,manifest,authority_root=None,load_authorities=True,analysis_root=None,load_analysis=True):
+    def __init__(self,path,manifest,authority_root=None,load_authorities=True,analysis_root=None,load_analysis=True,scope=None):
         self.path=path
         self.manifest=manifest
+        self.scope=scope
         self.authority_mapping=load_mapping(manifest,**({'root':authority_root} if authority_root is not None else {})) if load_authorities else None
         self.analysis_projection=load_projection(manifest,self.authority_mapping,**({'root':analysis_root} if analysis_root is not None else {})) if load_analysis else None
         self.run_ids={r['run_id'] for r in manifest['runs']}
         with self.connect() as db:
             self.options=self._options(db)
+        self.control=self._scoped_control() if scope else manifest['control']
 
     @classmethod
-    def load(cls,settings,root=None):
-        return cls(*load_snapshot(settings,**({'root':root} if root is not None else {})))
+    def load(cls,settings,root=None,scope=DEPLOYMENT_SCOPE):
+        return cls(*load_snapshot(settings,**({'root':root} if root is not None else {})),scope=scope)
+
+    def _scoped_control(self):
+        """Kopcijfers binnen de vaste scope, via dezelfde selectie als lijst en KPI's."""
+        cte,params=selection_sql(ActFilters(),bool(self.authority_mapping),bool(self.analysis_projection),self.scope)
+        with self.connect() as db:
+            row=dict(db.execute(cte+''' SELECT count(*) acts,coalesce(sum(ab IS TRUE),0) acts_ab,
+              coalesce(sum(matched_duties),0) duties,coalesce(sum(ab_duties),0) duties_ab FROM visible''',params).fetchone())
+        return row|{'scope':self.scope.as_dict(),'register_total':self.manifest['control']}
 
     @contextmanager
     def connect(self):
@@ -152,18 +168,27 @@ class ActListStore:
     def _options(self,db):
         """Facetten uit opgeslagen bronwaarden; geen nieuwe semantische classificatie."""
         out={}
+        # Binnen een vaste scope alleen keuzes die in die scope voorkomen.
+        pred,params=self.scope.sql('a') if self.scope else ('1=1',[])
         for field in ('level','entity','act_form','lang'):
-            out[field]=[r[0] for r in db.execute('SELECT DISTINCT '+field+' FROM acts WHERE '+field+" IS NOT NULL AND "+field+"<>'' ORDER BY 1")]
+            out[field]=[r[0] for r in db.execute('SELECT DISTINCT '+field+' FROM acts a WHERE '+field+" IS NOT NULL AND "+field+"<>'' AND "+pred+' ORDER BY 1',params)]
         for field in CLAIM_FIELDS:
             if field=='is_new_here':continue
             column=CLAIM_COLUMNS[field]
-            out[field]=[r[0] for r in db.execute('SELECT DISTINCT '+column+' FROM claims WHERE '+column+" IS NOT NULL AND "+column+"<>'' ORDER BY 1")]
-        out['disposition']=[r[0] for r in db.execute('SELECT DISTINCT disposition FROM text_metadata WHERE disposition IS NOT NULL ORDER BY 1')]
+            out[field]=[r[0] for r in db.execute('SELECT DISTINCT o.'+column+' FROM claims o JOIN acts a USING(act_id) WHERE o.'+column+" IS NOT NULL AND o."+column+"<>'' AND "+pred+' ORDER BY 1',params)]
+        out['disposition']=[r[0] for r in db.execute('SELECT DISTINCT t.disposition FROM text_metadata t JOIN acts a USING(act_id) WHERE t.disposition IS NOT NULL AND '+pred+' ORDER BY 1',params)]
         out['io_types']=[dict(r) for r in db.execute('SELECT * FROM io_types ORDER BY io_id')]
         out['cost_categories']=[dict(r) for r in db.execute('SELECT * FROM cost_categories ORDER BY code')]
         for field in ('orgaan','beleidsdomein'):
-            out[field]=[r[0] for r in db.execute('SELECT DISTINCT '+field+' FROM authorities.authority_map ORDER BY 1')] if self.authority_mapping else ['Onbekend']
+            out[field]=[r[0] for r in db.execute('SELECT DISTINCT am.'+field+' FROM authorities.authority_map am JOIN acts a ON a.act_id=am.act_id AND a.numac=am.numac WHERE '+pred+' ORDER BY 1',params)] if self.authority_mapping else ['Onbekend']
         return out
+
+    def in_scope(self,act_id):
+        """Detailpagina's, teksten en exports buiten de vaste scope bestaan niet."""
+        if self.scope is None:return True
+        pred,params=self.scope.sql('a')
+        with self.connect() as db:
+            return db.execute('SELECT 1 FROM acts a WHERE a.act_id=? AND '+pred,[act_id]+params).fetchone() is not None
 
     def authority(self,act_id,numac):
         if self.authority_mapping:
@@ -179,7 +204,7 @@ class ActListStore:
         if filters.run_id is not None and filters.run_id not in self.run_ids:
             raise ValueError('Onbekende run.')
         point=self.chart_point(filters)
-        cte,params=selection_sql(filters,bool(self.authority_mapping),bool(self.analysis_projection))
+        cte,params=selection_sql(filters,bool(self.authority_mapping),bool(self.analysis_projection),self.scope)
         with self.connect() as db:
             summary=dict(db.execute(cte+''' SELECT count(*) acts,coalesce(sum(matched_duties),0) duties,
               coalesce(sum(ab_duties),0) ab_duties,coalesce(sum(successes>0),0) read_success,
@@ -209,6 +234,8 @@ class ActListStore:
 
     def chart_point(self,filters):
         if not filters.chart_id:return None
+        if self.scope and any(not self.scope.chart_visible(c) for c in filters.chart_id.split(',')):
+            raise ValueError('Deze grafiek is niet beschikbaar in deze versie. Wis de grafiekfilter.')
         if not self.analysis_projection:raise ValueError('Geen grafiekcache voor deze selectie. Wis de grafiekfilter.')
         from ..logic.analysis import selections
         rows=[]
@@ -225,7 +252,8 @@ class ActListStore:
 
     def meta(self):
         return {'snapshot_id':self.manifest['snapshot_id'],'source':self.manifest['source'],
-                'options':self.options,'runs':self.manifest['runs'],'control':self.manifest['control'],
+                'options':self.options,'runs':self.manifest['runs'],'control':self.control,
+                'scope':self.scope.as_dict() if self.scope else None,
                 'authority_mapping_available':bool(self.authority_mapping),
                 'authority_mapping':{k:self.authority_mapping[1][k] for k in ('mapping_id','source','coverage','created_utc','domain_method')} if self.authority_mapping else None,
                 'full_act_text_loaded':False,
