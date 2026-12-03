@@ -42,6 +42,8 @@ FEDERAL_AB=Scope('federal',True,'Federaal bestuursniveau · acts met administrat
     'level_io',    # Bestuursniveau en IO-type
     'data_items',  # Meest gevraagde datavelden
     'amended',     # Meest gewijzigde acts volgens lezers
+    'eu_instruments', # EU-instrumenten volgens bronverwijzing
+    'source',      # EU-bron en nationale bron
   }))
 # Deze deployment toont uitsluitend federale AB-acts.
 DEPLOYMENT_SCOPE=FEDERAL_AB
